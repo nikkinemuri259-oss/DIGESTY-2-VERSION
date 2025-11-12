@@ -1,0 +1,191 @@
+/* ============ CONFIGURACIÓN ============ */
+const WHATSAPP_NUMBER = "";         // Ej: "51987654321" (sin +)
+const YAPE_NUMBER     = "";         // Ej: "951234567"
+const PLIN_NUMBER     = "";         // Ej: "951234567"
+const TUNKI_NUMBER    = "";         // Ej: "951234567"
+const CARD_PAYMENT_URL = "";        // URL de tu pasarela (culqi/niubiz/stripe checkout, etc.)
+
+// QRs opcionales por método (URL de imagen)
+const YAPE_QR_IMG  = "";  // Ej: "https://tu-servidor/yape_qr.png"
+const PLIN_QR_IMG  = "";
+const TUNKI_QR_IMG = "";
+
+/* ============ UTIL ============ */
+const fmt = (n) => "S/ " + Number(n).toFixed(2);
+function $(id){return document.getElementById(id);}
+
+/* ============ CARRITO c/ cantidades + localStorage ============ */
+let cart = []; // [{name, price, qty}]
+const LS_KEY = "digesty_cart_v2";
+const LS_DELIVERY = "digesty_delivery";
+const LS_PAYMETHOD = "digesty_pay_method";
+
+function saveState(){
+  localStorage.setItem(LS_KEY, JSON.stringify(cart));
+  localStorage.setItem(LS_DELIVERY, $('deliverySelect').value || "0");
+  const pm = getSelectedPayMethod();
+  if(pm) localStorage.setItem(LS_PAYMETHOD, pm);
+}
+
+function loadState(){
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    const d   = localStorage.getItem(LS_DELIVERY);
+    cart = raw ? JSON.parse(raw) : [];
+    if(d) $('deliverySelect').value = d;
+  } catch(e){ cart=[]; }
+
+  // restaurar método de pago
+  const pm = localStorage.getItem(LS_PAYMETHOD);
+  if(pm){
+    const input = document.querySelector(`input[name="payMethod"][value="${pm}"]`);
+    if(input){ input.checked = true; }
+  }
+  onPayMethodChange();
+  renderCart();
+}
+
+function toggleCart(){
+  $('cartPanel').classList.toggle('translate-x-full');
+}
+function addToCart(name, price){
+  const existing = cart.find(i => i.name === name);
+  if(existing){ existing.qty += 1; }
+  else{ cart.push({ name, price: Number(price), qty: 1 }); }
+  renderCart(); saveState(); toggleCart();
+}
+function incQty(i){ cart[i].qty += 1; renderCart(); saveState(); }
+function decQty(i){ cart[i].qty>1 ? cart[i].qty-- : cart.splice(i,1); renderCart(); saveState(); }
+function removeFromCart(i){ cart.splice(i,1); renderCart(); saveState(); }
+function clearCart(){
+  cart = []; $('deliverySelect').value="0";
+  renderCart(); saveState();
+}
+
+function renderCart(){
+  const itemsDiv=$('cartItems'), empty=$('emptyCartText'), badge=$('cartBadge');
+  if(itemsDiv) itemsDiv.innerHTML='';
+  let totalQty=0;
+
+  if(cart.length===0){ if(empty) empty.style.display='block'; if(badge) badge.classList.add('hidden'); }
+  else{
+    if(empty) empty.style.display='none'; if(badge) badge.classList.remove('hidden');
+    cart.forEach((item,i)=>{
+      totalQty += item.qty;
+      const lineTotal = item.price * item.qty;
+      if(itemsDiv) itemsDiv.innerHTML += `
+        <div class="bg-slate-50 px-3 py-2 rounded-lg">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <p class="truncate">${item.name}</p>
+              <p class="text-xs text-slate-400">${fmt(item.price)} c/u • <span class="font-medium">${fmt(lineTotal)}</span></p>
+            </div>
+            <button onclick='removeFromCart(${i})' class='text-red-500 text-xs hover:underline'>Quitar</button>
+          </div>
+          <div class="mt-2 flex items-center gap-2">
+            <button class="border rounded px-2 py-1" onclick="decQty(${i})">−</button>
+            <span class="w-7 text-center">${item.qty}</span>
+            <button class="border rounded px-2 py-1" onclick="incQty(${i})">+</button>
+          </div>
+        </div>`;
+    });
+    if(badge) badge.textContent = totalQty;
+  }
+  updateTotal(false);
+}
+
+function updateTotal(fromUI){
+  const subtotal = cart.reduce((a,b)=>a+(b.price*b.qty),0);
+  const delivery = Number($('deliverySelect').value) || 0;
+  $('cartSubtotal').textContent = fmt(subtotal);
+  $('cartTotal').textContent    = fmt(subtotal+delivery);
+  if(fromUI) saveState();
+}
+
+/* ============ MÉTODOS DE PAGO (UI + lógicas) ============ */
+function getSelectedPayMethod(){
+  const r = document.querySelector('input[name="payMethod"]:checked');
+  return r ? r.value : null;
+}
+function onPayMethodChange(){
+  const pm = getSelectedPayMethod();
+  const walletBox = $('walletInfo');
+  const cardBox   = $('cardInfo');
+  if(walletBox) walletBox.classList.add('hidden');
+  if(cardBox)   cardBox.classList.add('hidden');
+
+  if(pm==='yape' || pm==='plin' || pm==='tunki'){
+    if(walletBox){
+      walletBox.classList.remove('hidden');
+      const numberMap = {yape:YAPE_NUMBER, plin:PLIN_NUMBER, tunki:TUNKI_NUMBER};
+      const n = numberMap[pm] || "";
+      $('walletNumberText').textContent = n ? `Número: ${n}` : "Configura el número en el código.";
+    }
+  } else if(pm==='card'){
+    if(cardBox) cardBox.classList.remove('hidden');
+  }
+  saveState();
+}
+
+function copyWalletNumber(){
+  const pm = getSelectedPayMethod();
+  const numberMap = {yape:YAPE_NUMBER, plin:PLIN_NUMBER, tunki:TUNKI_NUMBER};
+  const n = numberMap[pm] || "";
+  if(!n){ alert("Configura el número en el código."); return; }
+  navigator.clipboard.writeText(n).then(()=>alert("Número copiado"));
+}
+
+function openWalletQR(){
+  const pm = getSelectedPayMethod();
+  const imgMap = {yape:YAPE_QR_IMG, plin:PLIN_QR_IMG, tunki:TUNKI_QR_IMG};
+  const label  = {yape:"Yape", plin:"Plin", tunki:"Tunki"}[pm] || "";
+  const src = imgMap[pm] || "";
+  if(!pm || !src){ alert("Configura la imagen de QR en el código."); return; }
+  $('qrImg').src = src;
+  $('qrCaption').textContent = `Escanea y paga con ${label}. Adjunta el voucher en WhatsApp.`;
+  $('qrModal').classList.remove('hidden');
+  $('qrModal').classList.add('flex');
+}
+function closeWalletQR(){
+  $('qrModal').classList.add('hidden');
+  $('qrModal').classList.remove('flex');
+}
+
+/* ============ Pasarela de tarjeta (redirección segura) ============ */
+function openCardPayment(){
+  if(!CARD_PAYMENT_URL){ alert("Configura CARD_PAYMENT_URL (pasarela de pago)."); return; }
+  const subtotal = cart.reduce((a,b)=>a+(b.price*b.qty),0);
+  const delivery = Number($('deliverySelect').value) || 0;
+  const total = (subtotal + delivery).toFixed(2);
+  // Redirige con monto y referencia. La validación real se hace en servidor/pasarela.
+  const ref = encodeURIComponent(`DIGESTY-${Date.now()}`);
+  const url = `${CARD_PAYMENT_URL}?amount=${total}&currency=PEN&reference=${ref}`;
+  window.open(url, "_blank");
+}
+
+/* ============ WhatsApp (incluye método de pago + compra de pedido y platos) ============ */
+function sendWhatsapp(){
+  if(cart.length === 0){ alert("Tu carrito está vacío."); return; }
+
+  const delivery = Number($('deliverySelect').value) || 0;
+  const subtotal = cart.reduce((s,it)=>s+(it.price*it.qty),0);
+  const total = subtotal + delivery;
+
+  const detalle = cart.map(c => `• ${c.name} x${c.qty} (${fmt(c.price)} c/u)`).join('%0A');
+  const pm = getSelectedPayMethod() || "no-seleccionado";
+
+  // Mensaje legal y detalle explícito de compra de pedido + platos
+  const legal = "Confirmo que estoy COMPRANDO un PEDIDO que incluye PLATOS seleccionados de DIGESTY.";
+  const msg = `Hola DIGESTY 👋,%0A${legal}%0A%0A${detalle}%0A%0ADelivery: ${fmt(delivery)}%0ASubtotal: ${fmt(subtotal)}%0ATotal: ${fmt(total)}%0A%0AMétodo de pago: ${pm.toUpperCase()}%0AEntrega en: [tu universidad / referencia]%0AComentario: [sin cebolla / sin lácteos / etc.]`;
+
+  if(!WHATSAPP_NUMBER){
+    alert("⚠️ Configura WHATSAPP_NUMBER. Vista previa del mensaje:\n\n" + decodeURIComponent(msg));
+    return;
+  }
+  const url = `https://wa.me/${WHATSAPP_NUMBER}?text=${msg}`;
+  window.open(url, '_blank');
+  clearCart();
+}
+
+/* ============ Inicialización ============ */
+window.addEventListener('DOMContentLoaded', loadState);
